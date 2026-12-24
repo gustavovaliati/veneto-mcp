@@ -26,10 +26,9 @@ from typing import Any
 
 import fastmcp
 import httpx2
-from authlib.integrations.base_client import OAuthError
 from fastmcp.server.auth import AccessToken, TokenVerifier
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
-from fastmcp.server.auth.oauth_proxy.upstream import AsyncOAuth2Client
+from fastmcp.server.auth.oauth_proxy.upstream import AsyncOAuth2Client, OAuthError
 from key_value.aio.protocols import AsyncKeyValue
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse

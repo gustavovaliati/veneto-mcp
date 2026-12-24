@@ -129,13 +129,21 @@ async def test_every_refused_sign_in_gets_the_same_bare_403(client, provider, us
     assert len(users.sign_ins) == (1 if case == "stranger" else 0)
 
 
-async def test_a_deactivated_user_is_cut_off_at_the_next_request(client, provider, users):
-    tokens = await _connect(client, provider)
+@pytest.mark.parametrize("calls_a_tool_first", [True, False])
+async def test_a_deactivated_user_is_cut_off_at_the_next_request(
+    client, provider, users, calls_a_tool_first
+):
+    flow = SignInFlow(client)  # the same flow refreshes: another one is not the token's client
+    provider.next_claims = {"id": ALICE}
+    tokens = await flow.connect()
     assert (await mcp_post(client, tokens["access_token"], "tools/list")).status_code == 200
     users.active.discard(ALICE)
-    assert (await mcp_post(client, tokens["access_token"], "tools/list")).status_code == 401
-    refreshed = await SignInFlow(client).refresh(tokens["refresh_token"])
-    assert refreshed.status_code in (400, 401)
+    if calls_a_tool_first:
+        cut_off = await mcp_post(client, tokens["access_token"], "tools/list")
+        assert cut_off.status_code == 401
+    refreshed = await flow.refresh(tokens["refresh_token"])
+    assert refreshed.status_code in (400, 401), refreshed.text
+    assert refreshed.json()["error"] == "invalid_grant"  # tells the client to sign in again
 
 
 async def test_refresh_never_calls_upstream_and_rotates(client, provider):

@@ -108,8 +108,9 @@ restart, nothing to stream), but turn proxy buffering off for it anyway.
   that expire, or replace the previous grant of the same client, as you would any token.
 - **`ConnectorClient.name` is chosen by whoever registered the client.** Treat it as untrusted
   text: escape it before showing it, and never use it to decide anything.
-- **Keep the `fastmcp` logger above DEBUG in production.** At DEBUG, FastMCP logs full
-  authorization codes.
+- **Keep the `fastmcp`, database driver and SQL loggers above DEBUG in production.** An
+  authorization code is a storage key, so a driver that logs its queries (`aiosqlite` does at
+  DEBUG) logs the code.
 - **Never configure an upstream revocation endpoint.** The grant stands in for the upstream
   tokens, so FastMCP would send your app's grant (an API token, say) to the provider.
   Disconnecting a connector means revoking its grant in your app: `resolve` then returns None.

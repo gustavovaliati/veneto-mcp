@@ -10,6 +10,10 @@ Dynamic Client Registration, Client ID Metadata Documents (claude.ai's recommend
 screen, PKCE, short-lived JWTs and rotating refresh tokens. The upstream provider is used only to prove
 who the person is.
 
+Both protocol eras are served and tested through the sign-in flow: 2025-06-18 clients (with the
+`initialize` handshake) and 2026-07-28 clients (no handshake; `server/discover`, a self-describing
+request). Listings are marked `cacheScope: private`, since they depend on who is asking.
+
 ## Adopting it
 
 ```python
@@ -104,8 +108,9 @@ restart, nothing to stream), but turn proxy buffering off for it anyway.
   that expire, or replace the previous grant of the same client, as you would any token.
 - **`ConnectorClient.name` is chosen by whoever registered the client.** Treat it as untrusted
   text: escape it before showing it, and never use it to decide anything.
-- **Keep the `fastmcp` logger above DEBUG in production.** At DEBUG, FastMCP logs full
-  authorization codes.
+- **Keep the `fastmcp`, database driver and SQL loggers above DEBUG in production.** An
+  authorization code is a storage key, so a driver that logs its queries (`aiosqlite` does at
+  DEBUG) logs the code.
 - **Never configure an upstream revocation endpoint.** The grant stands in for the upstream
   tokens, so FastMCP would send your app's grant (an API token, say) to the provider.
   Disconnecting a connector means revoking its grant in your app: `resolve` then returns None.
@@ -115,17 +120,31 @@ restart, nothing to stream), but turn proxy buffering off for it anyway.
   (but holds no app secret) could move one person's stored grant under the key of their own
   token. Keep the table as protected as the rest of your database.
 - **One-time use is FastMCP's.** Redeeming an authorization code and rotating a refresh token
-  are a read then a delete, so two simultaneous requests could both succeed; reusing an old
-  refresh token is refused but does not revoke the newer one.
+  happen once; see "The fastmcp pin" for what reusing an old refresh token does.
 - ID tokens are checked for signature, issuer, audience, `exp` and `iat` (both required; issued
   at most ten minutes ago, with a minute of clock skew).
+
+## The fastmcp pin
+
+`fastmcp==4.2.11` (the latest on 2026-12-24, when its releases and
+[security advisories](https://github.com/PrefectHQ/fastmcp/security/advisories) were last reviewed).
+v0.1.1 pinned 4.1.3, which several advisories cover, so upgrade from it. What changed for adopters:
+
+- An authorization code or refresh token is redeemed once, even by simultaneous requests.
+- Using a refresh token again more than 60 seconds after it was rotated ends the whole grant: that
+  connector signs in again. Within the 60 seconds the reuse is only refused.
+- The OAuth routes refuse request bodies over 4 MiB.
+- `OpenAPIProvider` refuses path parameter values that contain a slash.
+- FastMCP now offers `subscriptions/listen` streams by default. `build_mcp` turns them off for its
+  server: `/mcp` stays plain JSON with nothing held open.
 
 ## Testing your app
 
 `veneto_mcp.testing` (extra `testing`) has a `FakeProvider` (an ID-token-signing token endpoint over
 `httpx2.MockTransport`; `provider.login(telegram("1", "secret"))`), `SignInFlow(client).connect()` (DCR,
 consent, callback, code exchange, as a browser and a client would), `running(app)` (the lifespan, in a
-task of its own) and `mcp_call` / `call_tool`. No network involved. See `tests/`.
+task of its own) and `mcp_call` / `call_tool`. Both speak 2025-06-18 by default; pass
+`mcp_era="modern"` for a 2026-07-28 request. No network involved. See `tests/`.
 
 ## Development
 
@@ -135,5 +154,5 @@ uv run pytest -q
 uv run ruff check . && uv run ruff format --check .
 ```
 
-Releases are git tags (`v0.1.1`); apps depend on a tag:
-`veneto-mcp = { git = "https://github.com/gustavovaliati/veneto-mcp", tag = "v0.1.1" }`.
+Releases are git tags (`v0.1.2`); apps depend on a tag:
+`veneto-mcp = { git = "https://github.com/gustavovaliati/veneto-mcp", tag = "v0.1.2" }`.

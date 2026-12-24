@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+import fastmcp
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
@@ -142,7 +143,14 @@ def build_mcp(
         refresh_token_ttl_seconds=refresh_token_ttl_seconds,
         allowed_redirect_uris=list(allowed_redirect_uris),
     )
-    server = FastMCP(name, instructions=instructions, auth=auth)
+    # The tools never change while the app runs, so no client needs an open stream to hear about it
+    # (FastMCP >= 4.2.5 offers one by default, and advertises `listChanged`). Read at creation.
+    listen = fastmcp.settings.enable_subscriptions_listen
+    fastmcp.settings.enable_subscriptions_listen = False
+    try:
+        server = FastMCP(name, instructions=instructions, auth=auth)
+    finally:
+        fastmcp.settings.enable_subscriptions_listen = listen
     return RemoteMCP(server=server, path=path, _resolve=resolve)
 
 

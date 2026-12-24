@@ -119,35 +119,23 @@ restart, nothing to stream), but turn proxy buffering off for it anyway.
   (but holds no app secret) could move one person's stored grant under the key of their own
   token. Keep the table as protected as the rest of your database.
 - **One-time use is FastMCP's.** Redeeming an authorization code and rotating a refresh token
-  are a read then a delete, so simultaneous requests can all succeed (see "The fastmcp pin");
-  reusing an old refresh token is refused but does not revoke the newer one.
+  happen once; see "The fastmcp pin" for what reusing an old refresh token does.
 - ID tokens are checked for signature, issuer, audience, `exp` and `iat` (both required; issued
   at most ten minutes ago, with a minute of clock skew).
 
 ## The fastmcp pin
 
-`fastmcp==4.1.3`, reviewed 2026-12-24 against the releases up to 4.2.11 (the latest) and FastMCP's
-[security advisories](https://github.com/PrefectHQ/fastmcp/security/advisories). No test needs a
-newer version: 2026-07-28 works on 4.1.3. **Some advisories do apply, so a bump is due:**
+`fastmcp==4.2.11` (the latest on 2026-12-24, when its releases and
+[security advisories](https://github.com/PrefectHQ/fastmcp/security/advisories) were last reviewed).
+v0.1.1 pinned 4.1.3, which several advisories cover, so upgrade from it. What changed for adopters:
 
-- [GHSA-78c8-3jhx-5mg7](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7)
-  (fixed in 4.2.4): concurrent requests redeem one authorization code or refresh token several
-  times. Reproduced here.
-- [GHSA-qj57-rjw3-rgx3](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qj57-rjw3-rgx3)
-  (fixed in 4.2.11): no size limit on OAuth request bodies. Cap them at the reverse proxy (below).
-- [GHSA-g3qv-ccc3-7v63](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-g3qv-ccc3-7v63)
-  (fixed in 4.2.9): the tokens here carry no subject, so FastMCP's per-user storage (`UserSession`,
-  `FileUpload`) is shared by everyone. Reproduced here with `UserSession`: don't use either.
-- [GHSA-6755-568w-5m9m](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6755-568w-5m9m)
-  (fixed in 4.2.10): `ctx.request_state` can be forged. Don't trust it on this version.
-- Apps that also build tools with `OpenAPIProvider` should read
-  [GHSA-cvh9-vvj6-7pf6](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cvh9-vvj6-7pf6)
-  and the other OpenAPI advisories fixed in 4.2.10.
-
-In a trial on 2026-12-24, 4.2.11 passed the tests once `authlib` was added to the dependencies
-(FastMCP no longer pulls it in). Review before taking it: 4.2.5 also turns on
-`subscriptions/listen` streams for 2026-07-28 clients and changes refresh-token reuse and CIMD
-scope rules.
+- An authorization code or refresh token is redeemed once, even by simultaneous requests.
+- Using a refresh token again more than 60 seconds after it was rotated ends the whole grant: that
+  connector signs in again. Within the 60 seconds the reuse is only refused.
+- The OAuth routes refuse request bodies over 4 MiB.
+- `OpenAPIProvider` refuses path parameter values that contain a slash.
+- FastMCP now offers `subscriptions/listen` streams by default. `build_mcp` turns them off for its
+  server: `/mcp` stays plain JSON with nothing held open.
 
 ## Testing your app
 

@@ -1,5 +1,6 @@
 """The sign-in flow and the token checks, at the HTTP seam."""
 
+import asyncio
 import json
 import time
 from datetime import UTC, datetime
@@ -7,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
+from fastmcp.server.auth.cimd import CIMDDocument, CIMDFetcher
 from fastmcp.server.auth.providers.jwt import RSAKeyPair
 from sqlalchemy import select
 
@@ -329,3 +331,49 @@ async def test_a_refused_sign_in_leaves_no_pending_transaction(client, provider,
             )
         ).first()
     assert pending is None
+
+
+async def test_a_code_and_a_refresh_token_are_each_redeemed_once_under_concurrency(
+    client, provider
+):
+    """GHSA-78c8-3jhx-5mg7: on fastmcp 4.1.3 most of these succeeded."""
+    provider.next_claims = {"id": ALICE}
+    flow = SignInFlow(client)
+    await flow.approve()
+    callback = await flow.callback()
+
+    exchanged = await asyncio.gather(
+        *(flow.exchange(callback) for _ in range(8)), return_exceptions=True
+    )
+    tokens = [answer for answer in exchanged if isinstance(answer, dict)]
+    assert len(tokens) == 1
+
+    refreshed = await asyncio.gather(*(flow.refresh(tokens[0]["refresh_token"]) for _ in range(8)))
+    assert [r.status_code for r in refreshed].count(200) == 1
+
+
+async def test_a_cimd_client_signs_in_with_and_without_scopes(client, provider, monkeypatch):
+    """claude.ai's path: the client id is a URL, and its document is fetched, not registered."""
+    client_id = "https://client.test/oauth/metadata.json"
+    redirect_uri = "https://claude.ai/api/mcp/auth_callback"
+    provider.next_claims = {"id": ALICE}
+    for scope in (None, "openid profile"):
+        document = CIMDDocument(
+            client_id=client_id,
+            client_name="Claude",
+            redirect_uris=[redirect_uri],
+            token_endpoint_auth_method="none",
+            scope=scope,
+        )
+
+        async def fetch(_self, url, document=document):
+            assert url == client_id
+            return document
+
+        monkeypatch.setattr(CIMDFetcher, "fetch", fetch)
+        flow = SignInFlow(client, redirect_uri=redirect_uri)
+        flow.client_id = client_id
+        tokens = await flow.connect()
+        assert (await call_tool(client, tokens["access_token"], "whoami"))["structuredContent"] == {
+            "user": ALICE
+        }

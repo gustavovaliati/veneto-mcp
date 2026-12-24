@@ -14,7 +14,8 @@ dependencies = [
     # `_client`; storage.py imports `key_value.aio._utils.managed_entry`. Bump deliberately: the
     # tests drive the real flow end to end, so a changed internal fails them.
     # Last review against newer releases and advisories: README, "The fastmcp pin".
-    "fastmcp==4.1.3",
+    "fastmcp==4.2.11",
+    "authlib",  # proxy.py imports it; fastmcp >= 4.2 no longer brings it along
     "sqlalchemy[asyncio]>=2.0",
     "cryptography",
 ]

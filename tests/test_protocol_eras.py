@@ -22,7 +22,8 @@ async def test_modern_client_discovers(client, provider):
     assert found["resultType"] == "complete"
     assert found["ttlMs"] == 0
     assert found["cacheScope"] == "private"
-    assert "tools" in found["capabilities"]
+    # Nothing to subscribe to: no client should hold a stream open.
+    assert found["capabilities"]["tools"] == {"listChanged": False}
     assert found["instructions"] == "Test tools."
 
 

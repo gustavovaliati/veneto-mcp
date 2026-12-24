@@ -6,6 +6,10 @@
     provider.next_claims = {"id": 111, "name": "Ana"}  # who "signs in" upstream
     tokens = await SignInFlow(client).connect()        # DCR, consent, callback, code exchange
     await mcp_call(client, tokens["access_token"], "tools/list")
+    await mcp_call(client, tokens["access_token"], "tools/list", mcp_era="modern")
+
+`mcp_era` picks how the client talks: "legacy" (the default, a 2025-06-18 handshake-era client) or
+"modern" (2026-07-28: a self-describing request, no `initialize`).
 
 No network: the token endpoint answers from an `httpx2.MockTransport` and ID tokens are signed
 with a throwaway RSA key the login verifies against.
@@ -21,12 +25,24 @@ import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import httpx2
 from fastmcp.server.auth.providers.jwt import RSAKeyPair
+from mcp.shared.inbound import (
+    MCP_METHOD_HEADER,
+    MCP_NAME_HEADER,
+    MCP_PROTOCOL_VERSION_HEADER,
+    NAME_BEARING_METHODS,
+    encode_header_value,
+)
+from mcp_types import (
+    CLIENT_CAPABILITIES_META_KEY,
+    CLIENT_INFO_META_KEY,
+    PROTOCOL_VERSION_META_KEY,
+)
 
 from veneto_mcp.login import OIDCLogin
 
@@ -226,13 +242,42 @@ class SignInFlow:
         return await self.exchange(await self.callback())
 
 
+Era = Literal["legacy", "modern"]
+
+_MODERN_VERSION = "2026-07-28"
+
+
+def _as_modern(method: str, params: dict | None) -> tuple[dict, dict[str, str]]:
+    """The 2026-07-28 envelope: each request carries its protocol version and the client's
+    capabilities in `_meta`, and repeats the method (and a named call's name) in headers."""
+    params = dict(params or {})
+    params["_meta"] = {
+        PROTOCOL_VERSION_META_KEY: _MODERN_VERSION,
+        CLIENT_CAPABILITIES_META_KEY: {},
+        CLIENT_INFO_META_KEY: {"name": "veneto-mcp-testing", "version": "0"},
+    } | params.get("_meta", {})
+    headers = {MCP_PROTOCOL_VERSION_HEADER: _MODERN_VERSION, MCP_METHOD_HEADER: method}
+    name_key = NAME_BEARING_METHODS.get(method)
+    if name_key is not None and name_key in params:
+        headers[MCP_NAME_HEADER] = encode_header_value(params[name_key])
+    return params, headers
+
+
 async def mcp_post(
-    client: httpx.AsyncClient, token: str | None, method: str, params: dict | None = None
+    client: httpx.AsyncClient,
+    token: str | None,
+    method: str,
+    params: dict | None = None,
+    *,
+    mcp_era: Era = "legacy",
 ) -> httpx.Response:
     """One JSON-RPC request to `/mcp` (stateless: no session to set up first)."""
     headers = {"Accept": "application/json, text/event-stream"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
+    if mcp_era == "modern":
+        params, modern_headers = _as_modern(method, params)
+        headers |= modern_headers
     body = {"jsonrpc": "2.0", "id": int(time.time() * 1000), "method": method}
     if params is not None:
         body["params"] = params
@@ -240,10 +285,15 @@ async def mcp_post(
 
 
 async def mcp_call(
-    client: httpx.AsyncClient, token: str, method: str, params: dict | None = None
+    client: httpx.AsyncClient,
+    token: str,
+    method: str,
+    params: dict | None = None,
+    *,
+    mcp_era: Era = "legacy",
 ) -> dict[str, Any]:
     """`mcp_post`, asserting a 200 JSON-RPC result; returns the `result`."""
-    response = await mcp_post(client, token, method, params)
+    response = await mcp_post(client, token, method, params, mcp_era=mcp_era)
     assert response.status_code == 200, response.text
     payload = json.loads(response.text)
     assert "result" in payload, payload
@@ -251,7 +301,13 @@ async def mcp_call(
 
 
 async def call_tool(
-    client: httpx.AsyncClient, token: str, tool: str, **arguments: Any
+    client: httpx.AsyncClient,
+    token: str,
+    tool: str,
+    *,
+    mcp_era: Era = "legacy",
+    **arguments: Any,
 ) -> dict[str, Any]:
     """A `tools/call`; returns its result (`isError`, `content`, `structuredContent`)."""
-    return await mcp_call(client, token, "tools/call", {"name": tool, "arguments": arguments})
+    params = {"name": tool, "arguments": arguments}
+    return await mcp_call(client, token, "tools/call", params, mcp_era=mcp_era)

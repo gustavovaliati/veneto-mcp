@@ -10,6 +10,10 @@ Dynamic Client Registration, Client ID Metadata Documents (claude.ai's recommend
 screen, PKCE, short-lived JWTs and rotating refresh tokens. The upstream provider is used only to prove
 who the person is.
 
+Both protocol eras are served and tested through the sign-in flow: 2025-06-18 clients (with the
+`initialize` handshake) and 2026-07-28 clients (no handshake; `server/discover`, a self-describing
+request). Listings are marked `cacheScope: private`, since they depend on who is asking.
+
 ## Adopting it
 
 ```python
@@ -115,17 +119,43 @@ restart, nothing to stream), but turn proxy buffering off for it anyway.
   (but holds no app secret) could move one person's stored grant under the key of their own
   token. Keep the table as protected as the rest of your database.
 - **One-time use is FastMCP's.** Redeeming an authorization code and rotating a refresh token
-  are a read then a delete, so two simultaneous requests could both succeed; reusing an old
-  refresh token is refused but does not revoke the newer one.
+  are a read then a delete, so simultaneous requests can all succeed (see "The fastmcp pin");
+  reusing an old refresh token is refused but does not revoke the newer one.
 - ID tokens are checked for signature, issuer, audience, `exp` and `iat` (both required; issued
   at most ten minutes ago, with a minute of clock skew).
+
+## The fastmcp pin
+
+`fastmcp==4.1.3`, reviewed 2026-12-24 against the releases up to 4.2.11 (the latest) and FastMCP's
+[security advisories](https://github.com/PrefectHQ/fastmcp/security/advisories). No test needs a
+newer version: 2026-07-28 works on 4.1.3. **Some advisories do apply, so a bump is due:**
+
+- [GHSA-78c8-3jhx-5mg7](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7)
+  (fixed in 4.2.4): concurrent requests redeem one authorization code or refresh token several
+  times. Reproduced here.
+- [GHSA-qj57-rjw3-rgx3](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qj57-rjw3-rgx3)
+  (fixed in 4.2.11): no size limit on OAuth request bodies. Cap them at the reverse proxy (below).
+- [GHSA-g3qv-ccc3-7v63](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-g3qv-ccc3-7v63)
+  (fixed in 4.2.9): the tokens here carry no subject, so FastMCP's per-user storage (`UserSession`,
+  `FileUpload`) is shared by everyone. Reproduced here with `UserSession`: don't use either.
+- [GHSA-6755-568w-5m9m](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6755-568w-5m9m)
+  (fixed in 4.2.10): `ctx.request_state` can be forged. Don't trust it on this version.
+- Apps that also build tools with `OpenAPIProvider` should read
+  [GHSA-cvh9-vvj6-7pf6](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cvh9-vvj6-7pf6)
+  and the other OpenAPI advisories fixed in 4.2.10.
+
+In a trial on 2026-12-24, 4.2.11 passed the tests once `authlib` was added to the dependencies
+(FastMCP no longer pulls it in). Review before taking it: 4.2.5 also turns on
+`subscriptions/listen` streams for 2026-07-28 clients and changes refresh-token reuse and CIMD
+scope rules.
 
 ## Testing your app
 
 `veneto_mcp.testing` (extra `testing`) has a `FakeProvider` (an ID-token-signing token endpoint over
 `httpx2.MockTransport`; `provider.login(telegram("1", "secret"))`), `SignInFlow(client).connect()` (DCR,
 consent, callback, code exchange, as a browser and a client would), `running(app)` (the lifespan, in a
-task of its own) and `mcp_call` / `call_tool`. No network involved. See `tests/`.
+task of its own) and `mcp_call` / `call_tool`. Both speak 2025-06-18 by default; pass
+`mcp_era="modern"` for a 2026-07-28 request. No network involved. See `tests/`.
 
 ## Development
 
@@ -135,5 +165,5 @@ uv run pytest -q
 uv run ruff check . && uv run ruff format --check .
 ```
 
-Releases are git tags (`v0.1.1`); apps depend on a tag:
-`veneto-mcp = { git = "https://github.com/gustavovaliati/veneto-mcp", tag = "v0.1.1" }`.
+Releases are git tags (`v0.1.2`); apps depend on a tag:
+`veneto-mcp = { git = "https://github.com/gustavovaliati/veneto-mcp", tag = "v0.1.2" }`.
